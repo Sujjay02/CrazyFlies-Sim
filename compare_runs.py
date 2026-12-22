@@ -30,13 +30,17 @@ drones really were, which hardware cannot tell you without motion capture:
                    moment, metres (estimation error)
   est_err_max      worst such distance
   est_lag_ms       how far the estimate trails the truth, milliseconds: the time
-                   shift that best lines the two up. Includes a few ms of logging
-                   delay, so compare configs with each other, not with zero.
+                   shift that best lines the two up. This is NOT a pure delay, and
+                   it can be negative: the firmware's Kalman filter ignores air drag
+                   when it predicts, so between position updates the estimate runs
+                   ahead of the drone, further the slower the updates. To measure a
+                   transport delay, take the difference from a config with the same
+                   update rate (pose_lat50 minus pose30), which cancels that lead.
 
 SIMULATOR SPEED, from the same truth logs (the firmware runs in real time, so a
 simulator that falls behind makes every config fly worse):
   rtf              simulated seconds per wall-clock second while airborne; 1.00 is
-                   real time, and below about 0.9 the results are degraded
+                   real time, and below about 0.97 the results are degraded
   stall_pct        percentage of 10 ms simulation steps that took over 20 ms
 
 Estimate and truth are matched by wall-clock time (the flight script stamps each
@@ -89,6 +93,18 @@ def load_truth(path):
     a = np.array([[float(r["wall_s"]), float(r["x"]), float(r["y"]), float(r["z"]),
                    float(r["sim_s"])] for r in rows])
     return a[np.argsort(a[:, 0])]
+
+
+def best_lag(sq_by_lag):
+    """Lag in seconds that minimises the squared error, refined below the 5 ms grid
+    step by fitting a parabola through the best grid point and its neighbours."""
+    k = int(np.argmin(sq_by_lag))
+    if k == 0 or k == len(sq_by_lag) - 1:
+        return float(LAG_GRID_S[k])
+    a, b, c = sq_by_lag[k - 1:k + 2]
+    curve = a - 2.0 * b + c
+    shift = 0.5 * (a - c) / curve if curve > 0 else 0.0
+    return float(LAG_GRID_S[k] + shift * (LAG_GRID_S[1] - LAG_GRID_S[0]))
 
 
 def dist_to_polyline(xy, poly):
@@ -210,7 +226,7 @@ def score_truth(run_dir, ests):
         "true_sep_min": sep,
         "est_err_rms": math.sqrt(sq0 / n0),
         "est_err_max": max_err,
-        "est_lag_ms": float(LAG_GRID_S[int(np.argmin(sq_by_lag))] * 1000.0),
+        "est_lag_ms": best_lag(sq_by_lag) * 1000.0,
         "rtf": float(np.mean(rtfs)),
         "stall_pct": float(np.mean(stalls)),
     }
@@ -280,7 +296,7 @@ def print_changes(by_config, metrics, title):
             any_data = True
             d = float(a.mean() - b.mean())
             lag = m == "est_lag_ms"
-            txt = f"{d:+.0f}" if lag else f"{d:+.3f}"
+            txt = f"{d:+.1f}" if lag else f"{d:+.3f}"
             if len(a) > 1 and len(b) > 1:
                 se = float(np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b)))
                 floor = MIN_EFFECT_MS if lag else MIN_EFFECT_M
@@ -301,7 +317,7 @@ def print_changes(by_config, metrics, title):
 def fmt_cell(v, m):
     mean, std = float(np.mean(v)), float(np.std(v)) if len(v) > 1 else 0.0
     if m == "est_lag_ms":
-        return f"{mean:>7.0f}+-{std:<5.0f}"
+        return f"{mean:>7.1f}+-{std:<5.1f}"
     if m == "rtf":
         return f"{mean:>7.2f}+-{std:<5.2f}"
     if m == "stall_pct":
@@ -392,8 +408,8 @@ def main():
         for cfg, n_truth, cells in health:
             print(f"{cfg:<16}{n_truth:>3}" + "".join(f"{cells[m]:>18}" for m in HEALTH_TABLE))
         rtfs = [float(np.mean(values(by_config[c], "rtf"))) for c in with_truth]
-        if min(rtfs) < 0.9:
-            print("Note: the firmware runs in real time, so a simulator below about 0.9 "
+        if min(rtfs) < 0.97:
+            print("Note: the firmware runs in real time, so a simulator below about 0.97 "
                   "makes every config\nfly worse than it would on a faster machine. "
                   "Compare configs only within one sweep.")
 
