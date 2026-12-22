@@ -25,6 +25,14 @@ wall_s, x, y, z) at CF_TRUTH_RATE_HZ (default 100). Real hardware cannot give yo
 and it separates what the drone believes (the estimate the flight script logs) from where
 it really is.
 
+Finally it fixes the headless loop's pacing. Stock CrazySim sleeps for whatever is left
+of each 1 ms step, and every sleep overruns a little, so the simulation runs at 0.8 to
+0.9 of real time even on an idle machine. The firmware runs in real time, so that alone
+makes the drones fly several times worse. The patched loop sleeps until an absolute
+deadline instead, so small overruns are made up on the next steps. If it falls more
+than 50 ms behind (a CPU that can't keep up) it drops the backlog, and rtf in
+compare_runs.py shows it.
+
 The patch is idempotent, can upgrade a clone patched by an older version, and keeps a
 backup at crazysim.py.orig.
 
@@ -38,6 +46,7 @@ DEFAULT_PATH = ("/work/CrazySim/crazyflie-firmware/tools/crazyflie-simulation/"
                 "simulator_files/mujoco/crazysim.py")
 MARKER_POSE = "# --- pose-link patch (apply_pose_patch.py) ---"
 MARKER_TRUTH = "# --- truth-log patch (apply_pose_patch.py) ---"
+MARKER_PACING = "# --- pacing patch (apply_pose_patch.py) ---"
 
 POSE_LINK = '''\
 # --- pose-link patch (apply_pose_patch.py) ---
@@ -192,11 +201,42 @@ TRUTH_EDITS = [
     ),
 ]
 
+PACING_EDITS = [
+    (
+        "            try:\n"
+        "                while self._running:\n"
+        "                    t0 = time.perf_counter()\n"
+        "                    _step_and_send()\n"
+        "                    _update_rtf()\n"
+        "                    elapsed = time.perf_counter() - t0\n"
+        "                    sleep_t = self.dt - elapsed\n"
+        "                    if sleep_t > 0:\n"
+        "                        time.sleep(sleep_t)\n"
+        "            except KeyboardInterrupt:\n",
+        "            try:\n"
+        "                # --- pacing patch (apply_pose_patch.py) ---\n"
+        "                # Sleep until an absolute deadline, so that sleep overruns do not\n"
+        "                # add up and the simulation keeps real time.\n"
+        "                next_t = time.perf_counter()\n"
+        "                while self._running:\n"
+        "                    _step_and_send()\n"
+        "                    _update_rtf()\n"
+        "                    next_t += self.dt\n"
+        "                    now = time.perf_counter()\n"
+        "                    if now - next_t > 0.050:\n"
+        "                        next_t = now   # too far behind: drop the backlog\n"
+        "                    elif next_t > now:\n"
+        "                        time.sleep(next_t - now)\n"
+        "            except KeyboardInterrupt:\n",
+    ),
+]
+
 # (name, marker that says it is already applied, edits). Applied in this order; the
 # groups are independent, so a clone patched by an older version just gets the new one.
 GROUPS = [
     ("pose-link", MARKER_POSE, POSE_EDITS),
     ("truth-log", MARKER_TRUTH, TRUTH_EDITS),
+    ("pacing", MARKER_PACING, PACING_EDITS),
 ]
 
 
