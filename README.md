@@ -139,8 +139,7 @@ all real hardware can log. In the sim you can also record where each drone reall
 `run_sweep.sh` sets `CF_TRUTH_DIR` for every run, and the patched sim writes
 `truth_drone<i>.csv` (columns `sim_s, wall_s, x, y, z`, 100 Hz) into the run folder next
 to the estimate logs. The flight script stamps its estimate samples with the same
-wall clock, which is how the two get matched, even though the sim doesn't run at exactly
-real time. `compare_runs.py` then prints a second table:
+wall clock, which is how the two get matched, even if the sim falls behind real time. `compare_runs.py` then prints a second table:
 
 | Column | Meaning |
 | --- | --- |
@@ -148,7 +147,7 @@ real time. `compare_runs.py` then prints a second table:
 | `true_z_over` | Real height overshoot |
 | `true_sep_min` | Real closest approach between any two drones |
 | `est_err_rms`, `est_err_max` | Estimation error: estimate vs truth at the same moment |
-| `est_lag_ms` | How far the estimate trails the truth (includes a few ms of logging delay, so compare configs with each other) |
+| `est_lag_ms` | Time shift that best lines the estimate up with the truth; negative means the estimate runs ahead (see below) |
 
 Why it matters: the estimate-based numbers (`track_*`, `z_over`, `sep_min`) mix real
 motion with measurement noise in the log itself, and the extreme-value ones are biased
@@ -158,15 +157,31 @@ hurt through a bad estimate (`est_err_*`) or through the drone actually flying w
 estimate table and show blanks in the truth table. Set `CF_TRUTH_RATE_HZ` to change
 the 100 Hz logging rate.
 
+#### Why the estimate lag can be negative
+
+`est_lag_ms` is a best-fit time shift, not a pure delay. The firmware's Kalman filter
+treats air drag as negligible when it predicts (`kalman_core.c`). A drone cruising at
+constant speed tilts forward to balance drag, and the filter reads that tilt as
+acceleration, so its position runs ahead until the next position update pulls it back.
+At 1 kHz updates the effect is about 1 ms; at 30 Hz it is about 5 ms, and it roughly
+doubles when the simulator runs at 0.8 of real time. With drag switched off in the
+simulator the lead disappears, so it is not a clock-matching error. Real Crazyflies run
+the same filter, so expect the same lead on hardware when position updates are slow.
+
+To measure a delay, subtract a config with the same update rate: `pose_lat50` minus
+`pose30` came out at 53 ms for 50 ms injected, and `pose_all` minus `pose30` at 45 ms
+for 40 ms, so allow about 5 ms of error. The "change vs reference" table does this.
+
 #### Simulator speed
 
-The firmware runs in real time, so if the simulator can't keep up (it often runs at
-0.8 to 0.9 of real time) every config flies worse than it would on a faster machine.
-`compare_runs.py` therefore prints a speed table: `rtf` (simulated seconds per wall
-second while flying; 1.00 is real time) and `stall_pct` (% of 10 ms steps that took
-over 20 ms). Compare configs only within one sweep, and treat absolute errors as
-upper bounds when `rtf` is below about 0.9. To check whether truth logging itself costs
-speed, run `NO_TRUTH=1 OUT=/work/runs_ab bash /work/run_sweep.sh baseline` and then
+The firmware runs in real time, so every config flies worse when the simulator can't
+keep up. Stock CrazySim runs at 0.8 to 0.9 of real time even on an idle machine, because
+its sleep overruns add up; `apply_pose_patch.py` fixes the pacing. **Runs made before
+that fix are not comparable with runs made after it.** `compare_runs.py` prints a speed
+table: `rtf` (simulated seconds per wall second while flying; 1.00 is real time) and
+`stall_pct` (% of 10 ms steps that took over 20 ms). Don't trust a sweep whose `rtf` is
+below about 0.97. To check whether truth logging itself costs speed, run
+`NO_TRUTH=1 OUT=/work/runs_ab bash /work/run_sweep.sh baseline` and then
 `python3 /work/compare_runs.py /work/runs_ab`. `TRUTH_RATE_HZ` (default 100) sets the
 logging rate for `run_sweep.sh`.
 
