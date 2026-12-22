@@ -29,7 +29,8 @@ Before the first real flight:
   * Check the area is clear. Ctrl-C lands every drone.
 
 Safety built in: pre-flight checks (estimate settled, near the expected start,
-battery), a geofence around the arena that lands all drones if any leaves it, a
+battery), a geofence around the arena that lands all drones if any leaves it, crash
+detection (a drone that tips over has its motors stopped and the others land), a
 lost-link handler, and Ctrl-C = land all. There is no in-flight battery check:
 fly short sessions with fresh batteries and keep a hand near Ctrl-C.
 """
@@ -58,8 +59,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HW_URIS = [f"radio://0/80/2M/E7E7E7E7E{i}" for i in range(N_DRONES)]
 SIM_URIS = [f"udp://127.0.0.1:{19850 + i}" for i in range(N_DRONES)]
 
+# The sweep needs little tilt. Past this a drone has tipped over: stop its motors.
+CRASH_TILT_DEG = 60.0
+
 ABORT = threading.Event()   # set by Ctrl-C, geofence, lost link or an error: land everyone
 SCFS = {}                   # drone index -> connected SyncCrazyflie
+CRASHED = set()             # indices of drones that tipped over (motors stopped)
 PRE = {}                    # drone index -> pre-flight readings
 ARGS = None
 ORIGIN = (0.0, 0.0)
@@ -78,6 +83,8 @@ def watcher():
     also land when they notice the flag, which is harmless)."""
     ABORT.wait()
     for idx, scf in list(SCFS.items()):
+        if idx in CRASHED:
+            continue
         try:
             scf.cf.high_level_commander.land(0.0, 2.0)
         except Exception as e:  # link may already be gone
@@ -131,12 +138,21 @@ def preflight(scf, idx):
                 "settle_cm": spread * 100, "problems": problems}
 
 
+def stop_motors(scf, idx):
+    try:
+        scf.cf.commander.send_stop_setpoint()
+        scf.cf.high_level_commander.stop()
+    except Exception as e:
+        print(f"  drone {idx}: stop command failed: {e}")
+
+
 def start_logging(scf, idx, run_dir):
     f = open(os.path.join(run_dir, f"drone{idx}.csv"), "w", newline="")
     w = csv.writer(f)
     w.writerow(["t_s", "x", "y", "z", "wall_s"])
     cfg = LogConfig(name="pos", period_in_ms=ARGS.log_ms)
-    for v in ("stateEstimate.x", "stateEstimate.y", "stateEstimate.z"):
+    for v in ("stateEstimate.x", "stateEstimate.y", "stateEstimate.z",
+              "stabilizer.roll", "stabilizer.pitch"):
         cfg.add_variable(v, "float")
 
     def on_data(timestamp, data, _logconf):
@@ -146,6 +162,13 @@ def start_logging(scf, idx, run_dir):
             return
         w.writerow([timestamp / 1000.0, x, y, z, f"{time.time():.4f}"])
         f.flush()
+        roll, pitch = data["stabilizer.roll"], data["stabilizer.pitch"]
+        if max(abs(roll), abs(pitch)) > CRASH_TILT_DEG and idx not in CRASHED:
+            print(f"CRASH: drone {idx}: roll {roll:.0f}, pitch {pitch:.0f} degrees: "
+                  "stopping its motors, landing the others")
+            CRASHED.add(idx)
+            stop_motors(scf, idx)
+            ABORT.set()
         if outside_fence(x, y, z) and not ABORT.is_set():
             print(f"GEOFENCE: drone {idx} at ({x:.2f}, {y:.2f}, {z:.2f}): landing all")
             ABORT.set()
@@ -176,6 +199,9 @@ def fly(scf, idx, run_dir):
                         break
                     pc.go_to(x + ORIGIN[0], y + ORIGIN[1])
             time.sleep(0.5)
+            if idx in CRASHED:
+                stop_motors(scf, idx)
+                pc._is_flying = False   # keep it from flying a landing on exit
     except Exception:
         ABORT.set()   # one drone failing lands the others
         raise
@@ -291,7 +317,7 @@ def main():
 
     summarize(run_dir, drones)
     if ABORT.is_set():
-        print("\nRun was ABORTED (Ctrl-C, geofence or lost link): do not score it as a sweep.")
+        print("\nRun was ABORTED (Ctrl-C, geofence, crash or lost link): do not score it as a sweep.")
         return 1
     return 0
 

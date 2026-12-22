@@ -25,8 +25,10 @@ container, with the sim running, for --sim:
     python3 fly_step_response.py --axis z --amp 0.3          # vertical steps
 
 Same safety approach as fly_lawnmower_hw.py: pre-flight checks, geofence around the
-arena, lands on Ctrl-C, lost link or any error. Not yet flown in the sim or on
-hardware: do the --sim run first and keep a hand on Ctrl-C for the first real flight.
+arena, lands on Ctrl-C, lost link or any error, and stops the motors if the drone tips
+over. Flown in CrazySim (2026-12-22) but not on hardware yet: keep a hand on Ctrl-C for
+the first real flight. Start each --sim run with a fresh sim, or the pre-flight check
+refuses because the drone is not at its start position.
 """
 import argparse
 import csv
@@ -54,8 +56,11 @@ SIM_BASE_PORT = 19850
 HW_URI = "radio://0/80/2M/E7E7E7E7E{i}"
 CONTROLLERS = {"pid": "1", "mellinger": "2"}   # firmware parameter stabilizer.controller
 SETPOINT_HZ = 50.0
+# Steps tilt the drone about 15 degrees. Past this it has tipped over: stop its motors.
+CRASH_TILT_DEG = 60.0
 
 ABORT = threading.Event()
+CRASHED = threading.Event()   # tipped over: cut the motors instead of landing
 ARGS = None
 ORIGIN = (0.0, 0.0)
 LATEST = {"pos": None}      # newest position estimate, written by the log callback
@@ -183,16 +188,22 @@ def fly(scf, run_dir, start):
             print(f"GEOFENCE: ({x:.2f}, {y:.2f}, {z:.2f}): landing")
             ABORT.set()
 
+    def on_att(ts, d):
+        roll, pitch = d["stabilizer.roll"], d["stabilizer.pitch"]
+        if not f_att.closed:
+            w_att.writerow([f"{time.time():.4f}", roll, pitch, d["stabilizer.thrust"]])
+        if max(abs(roll), abs(pitch)) > CRASH_TILT_DEG and not CRASHED.is_set():
+            print(f"CRASH: roll {roll:.0f}, pitch {pitch:.0f} degrees: stopping motors")
+            CRASHED.set()
+            ABORT.set()
+
     cfgs = [
         add_log(scf, "est", ARGS.log_ms,
                 [("stateEstimate.x", "float"), ("stateEstimate.y", "float"),
                  ("stateEstimate.z", "float")], on_est),
         add_log(scf, "att", 50,
                 [("stabilizer.roll", "float"), ("stabilizer.pitch", "float"),
-                 ("stabilizer.thrust", "float")],
-                lambda ts, d: f_att.closed or w_att.writerow(
-                    [f"{time.time():.4f}", d["stabilizer.roll"], d["stabilizer.pitch"],
-                     d["stabilizer.thrust"]])),
+                 ("stabilizer.thrust", "float")], on_att),
         add_log(scf, "bat", 500, [("pm.vbat", "float")],
                 lambda ts, d: f_bat.closed or w_bat.writerow([f"{time.time():.4f}", d["pm.vbat"]])),
     ]
@@ -205,6 +216,10 @@ def fly(scf, run_dir, start):
             return
         landed = True
         try:
+            if CRASHED.is_set():
+                cf.commander.send_stop_setpoint()
+                cf.high_level_commander.stop()
+                return
             cf.commander.send_notify_setpoint_stop()
             cf.high_level_commander.land(0.0, 2.0)
             time.sleep(2.5)

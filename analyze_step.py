@@ -195,8 +195,17 @@ def main():
             for m in [f"out_{x}" for x in METRICS] + ["hover_thrust"]:
                 cells.append(fmt(agg[cfg][m] - agg[hw][m], 3 if m != "hover_thrust" else 0))
             print(f"{cfg:<14}" + "".join(f"{c:>15}" for c in cells))
-    if skipped:
-        print("\nSkipped (missing or unscorable):", ", ".join(skipped))
+    # Flights that crashed or tripped the geofence. A config whose survivors look fine can
+    # still be failing, so say so next to the means (which only cover the survivors).
+    crashed = [d for d in skipped if os.path.isdir(os.path.join(runs_dir, d, "failed"))]
+    if crashed:
+        print("\nFailed flights, left out of the means above:")
+        for cfg in sorted({d.rsplit("_", 1)[0] for d in crashed}):
+            n = sum(d.rsplit("_", 1)[0] == cfg for d in crashed)
+            print(f"  {cfg}: {n} of {n + agg.get(cfg, {'n': 0})['n']} flights failed")
+    rest = [d for d in skipped if d not in crashed]
+    if rest:
+        print("\nSkipped (missing or unscorable):", ", ".join(rest))
     print("\nWrote summary_step_per_run.csv and summary_step_by_config.csv to", runs_dir)
     return 0
 

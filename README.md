@@ -200,9 +200,14 @@ OUT=/work/runs_step_z STEP_ARGS="--axis z" EXPERIMENT=step bash /work/run_sweep.
 python3 /work/analyze_step.py /work/runs_step_z
 ```
 
-Only drone 0 flies. Runs go to `runs_step/<config>_<k>/`. A flight that fails or trips
-the geofence has its `drone<i>.csv` moved to a `failed/` subfolder, so it is not scored;
-check for those, because a config that crashes the drone is itself a result.
+Only drone 0 flies. Runs go to `runs_step/<config>_<k>/`. A flight that tips over or trips
+the geofence has its `drone<i>.csv` moved to a `failed/` subfolder, so it is not averaged
+in; `analyze_step.py` lists how many flights each config lost.
+
+First results (2026-12-22, 5 runs each, 0.4 m x steps, simulator at real time): baseline
+rises in 0.57 s with about 1% overshoot. Hover thrust follows the thrust and mass scales
+exactly. `tau200` tips over on every run. Apart from that, the step timing hardly changes
+between configs, so hover thrust is the most sensitive measure of thrust and mass.
 
 ### Dry run of the hardware script
 
