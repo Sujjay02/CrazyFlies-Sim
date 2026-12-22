@@ -158,13 +158,14 @@ the 100 Hz logging rate.
 treats air drag as negligible when it predicts (`kalman_core.c`). A drone cruising at
 constant speed tilts forward to balance drag, and the filter reads that tilt as
 acceleration, so its position runs ahead until the next position update pulls it back.
-At 1 kHz updates the effect is about 1 ms; at 30 Hz it is about 6 ms, and it roughly
+At 1 kHz updates the effect is about 1 ms; at 30 Hz it is about 5 ms, and it roughly
 doubles when the simulator runs at 0.8 of real time. With drag switched off in the
 simulator the lead disappears, so it is not a clock-matching error. Real Crazyflies run
 the same filter, so expect the same lead on hardware when position updates are slow.
 
 To measure a delay, subtract a config with the same update rate: `pose_lat50` minus
-`pose30` gives the injected latency. The "change vs reference" table does this.
+`pose30` came out at 53 ms for 50 ms injected, and `pose_all` minus `pose30` at 45 ms
+for 40 ms, so allow about 5 ms of error. The "change vs reference" table does this.
 
 #### Simulator speed
 
