@@ -44,6 +44,8 @@ def start_logging(scf, idx):
         cfg.add_variable(v, "float")
 
     def on_data(timestamp, data, _logconf):
+        if f.closed:   # a last packet can arrive after logging stopped
+            return
         w.writerow([timestamp / 1000.0, data["stateEstimate.x"],
                     data["stateEstimate.y"], data["stateEstimate.z"],
                     f"{time.time():.4f}"])

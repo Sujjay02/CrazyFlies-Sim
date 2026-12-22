@@ -24,6 +24,10 @@ commanded positions share the world frame of the spawn positions in `agents.txt`
 | `lawnmower_path.py` | The sweep geometry (waypoints, height, spawn points), shared by the flight and analysis scripts |
 | `apply_pose_patch.py` | Patches CrazySim so the position measurement can have noise, latency, dropout and a limited rate, and so it can log the drones' true positions (applied automatically by `launch_headless.sh`) |
 | `run_sweep.sh` | Runs the sweep under several physics and position-measurement configs with repeats, one log folder per run |
+| `apply_motor_patch.py` | Patches CrazySim so motor lag, thrust and mass can be scaled, and fixes its `--ground-effect` start-up crash (applied automatically by `launch_headless.sh`) |
+| `fly_step_response.py` | Flies one drone through position steps, in the sim (`--sim`) or on hardware |
+| `analyze_step.py` | Scores step responses: delay, rise time, overshoot, settling, hover thrust |
+| `fly_lawnmower_hw.py` | The same sweep on real Crazyflies, with pre-flight checks, a geofence and Ctrl-C landing; `--sim` is a dry run |
 | `compare_runs.py` | Scores logged flights and compares configs (and, later, hardware runs) |
 
 CrazySim and cflib are cloned into this folder by the build script and are not
@@ -70,9 +74,10 @@ per-drone summary. Drone i is at `udp://127.0.0.1:(19850 + i)`.
 Stop any sim you have running (Ctrl-C), then inside the container, from one terminal:
 
 ```bash
-bash /work/run_sweep.sh                  # all configs, 3 runs each (10 configs = 30 flights)
-bash /work/run_sweep.sh physics          # only baseline, noise, downwash, noise_downwash
+bash /work/run_sweep.sh                  # all configs, 3 runs each (17 configs = 51 flights)
+bash /work/run_sweep.sh physics          # only baseline, noise, downwash, noise_downwash, ground
 bash /work/run_sweep.sh pose             # only the position-measurement configs
+bash /work/run_sweep.sh control          # only the motor lag, thrust and mass configs
 python3 /work/compare_runs.py            # table of mean +/- std per config
 ```
 
@@ -184,6 +189,50 @@ When the real drones fly, log them to the same CSV format (`t_s,x,y,z` per drone
 `drone0.csv` to `drone3.csv`) in `runs/hw_1/`, `runs/hw_2/`, and so on. Rerunning
 `compare_runs.py` then puts `hw` in the same estimate table as the simulated configs
 (`wall_s` is optional for hardware; there is no truth table without motion capture).
+
+## Control loop: motor lag, thrust and mass
+
+`apply_motor_patch.py` lets the environment scale three plant parameters. Unset means 1.
+
+| Variable | Scales | Mimics |
+| --- | --- | --- |
+| `CF_TAU_SCALE` | Motor time constant, up and down (stock 0.088 s for `cf2x_T350`) | Slower motors |
+| `CF_THRUST_SCALE` | Thrust for a given motor command | Sagging battery, worn props |
+| `CF_MASS_SCALE` | Drone mass | Extra deck or battery |
+
+The `control` configs are `tau150`, `tau200`, `thrust90`, `thrust80`, `mass110` and
+`mass120`, all at the stock pose rate, so compare them with `baseline`. The levels are
+placeholders until the hardware is measured.
+
+### Step response
+
+```bash
+EXPERIMENT=step REPEATS=5 bash /work/run_sweep.sh baseline control
+python3 /work/analyze_step.py
+
+# vertical steps, kept in their own folder
+OUT=/work/runs_step_z STEP_ARGS="--axis z" EXPERIMENT=step bash /work/run_sweep.sh baseline
+python3 /work/analyze_step.py /work/runs_step_z
+```
+
+Only drone 0 flies. Runs go to `runs_step/<config>_<k>/`. A flight that tips over or trips
+the geofence has its `drone<i>.csv` moved to a `failed/` subfolder, so it is not averaged
+in; `analyze_step.py` lists how many flights each config lost.
+
+First results (2026-12-22, 5 runs each, 0.4 m x steps, simulator at real time): baseline
+rises in 0.57 s with about 1% overshoot. Hover thrust follows the thrust and mass scales
+exactly. `tau200` tips over on every run. Apart from that, the step timing hardly changes
+between configs, so hover thrust is the most sensitive measure of thrust and mass.
+
+### Dry run of the hardware script
+
+With a freshly started sim (the pre-flight check refuses to fly if the drones are still
+parked where an earlier flight ended):
+
+```bash
+python3 /work/fly_lawnmower_hw.py --sim                     # four-drone sweep
+python3 /work/fly_lawnmower_hw.py --sim --drones 0 --hover  # one drone, hover
+```
 
 ## Notes
 

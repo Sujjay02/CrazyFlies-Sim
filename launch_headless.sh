@@ -9,6 +9,8 @@ L=/work/CrazySim/crazyflie-firmware/tools/crazyflie-simulation/simulator_files/m
 # Add the configurable position-measurement link (noise, latency, dropout, rate),
 # driven by CF_POSE_* environment variables. Safe to repeat; no-op once applied.
 python3 /work/apply_pose_patch.py "$L/../crazysim.py" || exit 1
+# Same for the motor lag, thrust and mass scales, driven by CF_*_SCALE variables.
+python3 /work/apply_motor_patch.py "$L/../crazysim.py" || exit 1
 
 # Spawn list for the four drones
 cp /work/agents.txt /work/CrazySim/crazyflie-firmware/tools/crazyflie-simulation/drone_spawn_list/surg_four.txt
