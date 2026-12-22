@@ -6,7 +6,12 @@
 # Usage:
 #   bash /work/run_sweep.sh                      # all configs below
 #   bash /work/run_sweep.sh pose                 # only the position-measurement configs
+#   bash /work/run_sweep.sh control              # only the motor lag / thrust / mass configs
 #   bash /work/run_sweep.sh baseline noise       # only these configs
+#   EXPERIMENT=step bash /work/run_sweep.sh baseline control
+#                                                # step response instead of the lawnmower
+#   STEP_ARGS="--axis z" OUT=/work/runs_step_z EXPERIMENT=step bash /work/run_sweep.sh ...
+#                                                # extra options for fly_step_response.py
 #   REPEATS=5 bash /work/run_sweep.sh            # more repeats
 #   SKIP_EXISTING=1 bash /work/run_sweep.sh ...  # redo only runs that have no logs yet
 #   NO_TRUTH=1 OUT=/work/runs_ab bash /work/run_sweep.sh baseline
@@ -14,6 +19,10 @@
 #
 # Output: /work/runs/<config>_<k>/{drone0..3.csv, sim.log, fly.log}
 # Then:   python3 /work/compare_runs.py
+# With EXPERIMENT=step the output goes to /work/runs_step/<config>_<k>/ instead;
+# score it with python3 /work/analyze_step.py
+# If a flight fails, its drone<i>.csv files are moved to a failed/ subfolder so the
+# scoring scripts leave it out and SKIP_EXISTING=1 redoes it.
 #
 # Stop any sim you already have running (Ctrl-C in its terminal) before starting.
 set -uo pipefail
@@ -24,24 +33,32 @@ set -uo pipefail
 export PYTHONUNBUFFERED=1
 
 REPEATS=${REPEATS:-3}
-OUT=${OUT:-/work/runs}
+EXPERIMENT=${EXPERIMENT:-lawnmower}   # lawnmower or step
+STEP_ARGS=${STEP_ARGS:-}
+case "$EXPERIMENT" in
+    lawnmower) OUT=${OUT:-/work/runs};      DRONES="0 1 2 3" ;;
+    step)      OUT=${OUT:-/work/runs_step}; DRONES="0" ;;   # only drone 0 flies
+    *) echo "EXPERIMENT must be lawnmower or step, not '$EXPERIMENT'"; exit 1 ;;
+esac
 MODEL=${MODEL:-cf2x_T350}
 SPAWN_FILE=${SPAWN_FILE:-surg_four.txt}
 
 # Don't let CF_POSE_* values left in your shell leak into the configs below.
 unset CF_POSE_RATE_HZ CF_POSE_NOISE_STD CF_POSE_LATENCY_MS CF_POSE_DROPOUT CF_POSE_SEED
 unset CF_TRUTH_DIR CF_TRUTH_RATE_HZ
+unset CF_TAU_SCALE CF_THRUST_SCALE CF_MASS_SCALE
 # Set NO_TRUTH=1 to skip the ground-truth log entirely; TRUTH_RATE_HZ changes its rate.
 NO_TRUTH=${NO_TRUTH:-0}
 TRUTH_RATE_HZ=${TRUTH_RATE_HZ:-100}
 
 # name -> extra CrazySim flags. Add rows here to sweep more knobs
-# (e.g. [wind]="--wind-speed 0.3", [ground]="--ground-effect").
+# (e.g. [wind]="--wind-speed 0.3").
 declare -A FLAGS=(
     [baseline]=""
     [noise]="--sensor-noise"
     [downwash]="--downwash"
     [noise_downwash]="--sensor-noise --downwash"
+    [ground]="--ground-effect"
 )
 
 # name -> position-measurement settings (see apply_pose_patch.py). Every "pose" config
@@ -56,20 +73,30 @@ declare -A ENVS=(
     [pose_lat50]="CF_POSE_RATE_HZ=30 CF_POSE_LATENCY_MS=50"
     [pose_drop30]="CF_POSE_RATE_HZ=30 CF_POSE_DROPOUT=0.3"
     [pose_all]="CF_POSE_RATE_HZ=30 CF_POSE_NOISE_STD=0.02 CF_POSE_LATENCY_MS=40 CF_POSE_DROPOUT=0.1"
+    # Control loop: motor lag, thrust and mass scales (see apply_motor_patch.py).
+    # These keep the stock 1 kHz pose, so compare them with baseline.
+    [tau150]="CF_TAU_SCALE=1.5"
+    [tau200]="CF_TAU_SCALE=2.0"
+    [thrust90]="CF_THRUST_SCALE=0.9"
+    [thrust80]="CF_THRUST_SCALE=0.8"
+    [mass110]="CF_MASS_SCALE=1.1"
+    [mass120]="CF_MASS_SCALE=1.2"
 )
 
-PHYSICS_ORDER=(baseline noise downwash noise_downwash)
+PHYSICS_ORDER=(baseline noise downwash noise_downwash ground)
 POSE_ORDER=(pose30 pose_noise1 pose_noise3 pose_lat50 pose_drop30 pose_all)
+CONTROL_ORDER=(tau150 tau200 thrust90 thrust80 mass110 mass120)
 
-# Arguments are config names or the groups "physics" and "pose".
+# Arguments are config names or the groups "physics", "pose" and "control".
 ORDER=()
 if [ "$#" -eq 0 ]; then
-    ORDER=("${PHYSICS_ORDER[@]}" "${POSE_ORDER[@]}")
+    ORDER=("${PHYSICS_ORDER[@]}" "${POSE_ORDER[@]}" "${CONTROL_ORDER[@]}")
 else
     for arg in "$@"; do
         case "$arg" in
             physics) ORDER+=("${PHYSICS_ORDER[@]}") ;;
             pose)    ORDER+=("${POSE_ORDER[@]}") ;;
+            control) ORDER+=("${CONTROL_ORDER[@]}") ;;
             *)       ORDER+=("$arg") ;;
         esac
     done
@@ -87,7 +114,7 @@ sim_pids() {
         pid=${p#/proc/}
         [ "$pid" = "$$" ] && continue
         [ "$(cat "$p/comm" 2>/dev/null)" = "cf2" ] && { echo "$pid"; continue; }
-        cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+        cmd=$({ tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null) || continue
         case "$cmd" in
             python*crazysim.py*) echo "$pid" ;;
         esac
@@ -114,7 +141,7 @@ run_one() {
     local dir="$OUT/${name}_${k}"
     if [ "${SKIP_EXISTING:-0}" = "1" ]; then
         local have=1 i
-        for i in 0 1 2 3; do
+        for i in $DRONES; do
             [ -s "$dir/drone$i.csv" ] && [ "$(wc -l < "$dir/drone$i.csv")" -gt 5 ] || have=0
         done
         if [ "$have" = "1" ]; then
@@ -123,7 +150,7 @@ run_one() {
         fi
     fi
     mkdir -p "$dir"
-    echo "=== $name run $k  (flags: ${flags:-none}; pose: ${envs:-stock}) ==="
+    echo "=== $name run $k  (flags: ${flags:-none}; env: ${envs:-stock}) ==="
 
     stop_sim
     # The run number seeds the pose noise: repeats differ, but the sweep can be redone
@@ -154,10 +181,17 @@ run_one() {
     fi
     sleep 5   # let the firmware finish sensor calibration
 
-    if LOG_DIR="$dir" timeout 240 python3 /work/fly_lawnmower.py > "$dir/fly.log" 2>&1; then
+    local fly=(/work/fly_lawnmower.py)
+    # shellcheck disable=SC2206
+    [ "$EXPERIMENT" = "step" ] && fly=(/work/fly_step_response.py --sim $STEP_ARGS)
+    if LOG_DIR="$dir" timeout 240 python3 "${fly[@]}" > "$dir/fly.log" 2>&1; then
         echo "  ok"
     else
         echo "  FAILED: flight script error or timeout, see $dir/fly.log"
+        mkdir -p "$dir/failed"
+        for i in $DRONES; do
+            [ -e "$dir/drone$i.csv" ] && mv -f "$dir/drone$i.csv" "$dir/failed/"
+        done
     fi
     stop_sim
 }
@@ -166,7 +200,7 @@ cd /work
 for name in "${ORDER[@]}"; do
     if [ -z "${FLAGS[$name]+set}" ] && [ -z "${ENVS[$name]+set}" ]; then
         echo "Unknown config '$name'."
-        echo "Known: ${PHYSICS_ORDER[*]} ${POSE_ORDER[*]}   (groups: physics, pose)"
+        echo "Known: ${PHYSICS_ORDER[*]} ${POSE_ORDER[*]} ${CONTROL_ORDER[*]}   (groups: physics, pose, control)"
         exit 1
     fi
     for k in $(seq 1 "$REPEATS"); do
@@ -175,4 +209,8 @@ for name in "${ORDER[@]}"; do
 done
 
 echo
-echo "Done. Compare with: python3 /work/compare_runs.py"
+if [ "$EXPERIMENT" = "step" ]; then
+    echo "Done. Score with: python3 /work/analyze_step.py $OUT"
+else
+    echo "Done. Compare with: python3 /work/compare_runs.py $OUT"
+fi
