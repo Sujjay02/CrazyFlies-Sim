@@ -47,7 +47,7 @@ Estimate and truth are matched by wall-clock time (the flight script stamps each
 sample with time.time(); so does the simulator), so the match does not depend on how
 fast the simulation runs. Accuracy is a few milliseconds.
 
-Usage:  python3 compare_runs.py [runs_dir]        (default /work/runs or ./runs)
+Usage:  python3 analysis/compare_runs.py [runs_dir]        (default: runs/ in the repo)
 """
 import csv
 import glob
@@ -58,6 +58,9 @@ import sys
 from collections import defaultdict
 
 import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
+sys.path.insert(0, os.path.join(ROOT, "flight"))   # for lawnmower_path
 
 from lawnmower_path import HEIGHT, N_DRONES, spawn, strip_waypoints
 
@@ -326,7 +329,7 @@ def fmt_cell(v, m):
 
 
 def main():
-    default = "/work/runs" if os.path.isdir("/work/runs") else "runs"
+    default = os.path.join(ROOT, "runs")
     runs_dir = sys.argv[1] if len(sys.argv) > 1 else default
     by_config = defaultdict(list)
     per_run_rows = []

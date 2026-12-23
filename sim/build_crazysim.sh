@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Run INSIDE the container (bash build_crazysim.sh).
+# Run INSIDE the container (bash sim/build_crazysim.sh).
 # Follows the current CrazySim README:
 #   - official cflib installed from source (not pip release, not a submodule)
 #   - firmware SITL built with cmake/make
 #   - MuJoCo backend: pip install mujoco numpy tomli (+ drone-models submodule)
 set -euo pipefail
-cd /work
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # repo root (/work in the container)
+cd "$ROOT"
 
 if [ ! -d CrazySim ]; then
     git clone https://github.com/gtfactslab/CrazySim.git --recursive
@@ -36,9 +37,8 @@ mkdir -p sitl_make/build
 (cd sitl_make/build && cmake .. && make all -j4)
 
 # Our four-drone spawn list (1 m apart along x)
-cp /work/agents.txt "$SIM/drone_spawn_list/surg_four.txt"
+cp "$ROOT/sim/agents.txt" "$SIM/drone_spawn_list/surg_four.txt"
 
 echo
-echo "Build finished. Launch from CrazySim/crazyflie-firmware, e.g.:"
-echo "  cd /work/CrazySim/crazyflie-firmware"
-echo "  bash tools/crazyflie-simulation/simulator_files/mujoco/launch/sitl_multiagent_text.sh -m cf2x_T350 -f surg_four.txt"
+echo "Build finished. Launch with:"
+echo "  bash sim/launch_headless.sh -m cf2x_T350 -f surg_four.txt"
