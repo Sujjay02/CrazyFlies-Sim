@@ -14,10 +14,10 @@ Run on the HOST, not in the Docker container (the container cannot see the
 Crazyradio USB dongle):
 
     pip install cflib            # in a venv, once
-    python3 fly_lawnmower_hw.py --sim                  # dry run against CrazySim
-    python3 fly_lawnmower_hw.py --drones 0 --hover     # first real flight
-    python3 fly_lawnmower_hw.py --drones 0             # one drone, full sweep
-    python3 fly_lawnmower_hw.py                        # all four, full sweep
+    python3 flight/fly_lawnmower_hw.py --sim                  # dry run against CrazySim
+    python3 flight/fly_lawnmower_hw.py --drones 0 --hover     # first real flight
+    python3 flight/fly_lawnmower_hw.py --drones 0             # one drone, full sweep
+    python3 flight/fly_lawnmower_hw.py                        # all four, full sweep
 
 Before the first real flight:
   * Give each Crazyflie its own radio address and the same channel (cfclient,
@@ -53,7 +53,7 @@ from cflib.positioning.position_hl_commander import PositionHlCommander
 
 from lawnmower_path import ARENA, HEIGHT, N_DRONES, VELOCITY, spawn, strip_waypoints
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 
 # EDIT: radio channel and per-drone address. Each drone needs a unique address.
 HW_URIS = [f"radio://0/80/2M/E7E7E7E7E{i}" for i in range(N_DRONES)]
@@ -227,7 +227,7 @@ def summarize(run_dir, drones):
 
 
 def next_run_dir(name):
-    base = os.path.join(HERE, "runs")
+    base = os.path.join(ROOT, "runs")
     os.makedirs(base, exist_ok=True)
     used = [int(m.group(1)) for d in os.listdir(base)
             if (m := re.fullmatch(re.escape(name) + r"_(\d+)", d))]
@@ -281,7 +281,7 @@ def main():
     threading.Thread(target=watcher, daemon=True).start()
 
     cflib.crtp.init_drivers()
-    factory = CachedCfFactory(rw_cache=os.path.join(HERE, "cache"))
+    factory = CachedCfFactory(rw_cache=os.path.join(ROOT, "cache"))
     with Swarm(list(uris.values()), factory=factory) as swarm:
         swarm.reset_estimators()
         swarm.parallel_safe(preflight, args_dict={u: [i] for i, u in uris.items()})

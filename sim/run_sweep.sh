@@ -4,28 +4,29 @@
 # the sim, repeated REPEATS times (sensor noise is random, so one run is not enough).
 #
 # Usage:
-#   bash /work/run_sweep.sh                      # all configs below
-#   bash /work/run_sweep.sh pose                 # only the position-measurement configs
-#   bash /work/run_sweep.sh control              # only the motor lag / thrust / mass configs
-#   bash /work/run_sweep.sh baseline noise       # only these configs
-#   EXPERIMENT=step bash /work/run_sweep.sh baseline control
+#   bash sim/run_sweep.sh                      # all configs below
+#   bash sim/run_sweep.sh pose                 # only the position-measurement configs
+#   bash sim/run_sweep.sh control              # only the motor lag / thrust / mass configs
+#   bash sim/run_sweep.sh baseline noise       # only these configs
+#   EXPERIMENT=step bash sim/run_sweep.sh baseline control
 #                                                # step response instead of the lawnmower
-#   STEP_ARGS="--axis z" OUT=/work/runs_step_z EXPERIMENT=step bash /work/run_sweep.sh ...
+#   STEP_ARGS="--axis z" OUT=runs_step_z EXPERIMENT=step bash sim/run_sweep.sh ...
 #                                                # extra options for fly_step_response.py
-#   REPEATS=5 bash /work/run_sweep.sh            # more repeats
-#   SKIP_EXISTING=1 bash /work/run_sweep.sh ...  # redo only runs that have no logs yet
-#   NO_TRUTH=1 OUT=/work/runs_ab bash /work/run_sweep.sh baseline
+#   REPEATS=5 bash sim/run_sweep.sh            # more repeats
+#   SKIP_EXISTING=1 bash sim/run_sweep.sh ...  # redo only runs that have no logs yet
+#   NO_TRUTH=1 OUT=runs_ab bash sim/run_sweep.sh baseline
 #                                                # no ground-truth logging (A/B check of its cost)
 #
-# Output: /work/runs/<config>_<k>/{drone0..3.csv, sim.log, fly.log}
-# Then:   python3 /work/compare_runs.py
-# With EXPERIMENT=step the output goes to /work/runs_step/<config>_<k>/ instead;
-# score it with python3 /work/analyze_step.py
+# Output: runs/<config>_<k>/{drone0..3.csv, sim.log, fly.log}
+# Then:   python3 analysis/compare_runs.py
+# With EXPERIMENT=step the output goes to runs_step/<config>_<k>/ instead;
+# score it with python3 analysis/analyze_step.py
 # If a flight fails, its drone<i>.csv files are moved to a failed/ subfolder so the
 # scoring scripts leave it out and SKIP_EXISTING=1 redoes it.
 #
 # Stop any sim you already have running (Ctrl-C in its terminal) before starting.
 set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # repo root (/work in the container)
 
 # The sim's prints go to a file here, and Python buffers file output by default,
 # so without this the "firmware connected" lines never show up and the wait loop
@@ -36,10 +37,11 @@ REPEATS=${REPEATS:-3}
 EXPERIMENT=${EXPERIMENT:-lawnmower}   # lawnmower or step
 STEP_ARGS=${STEP_ARGS:-}
 case "$EXPERIMENT" in
-    lawnmower) OUT=${OUT:-/work/runs};      DRONES="0 1 2 3" ;;
-    step)      OUT=${OUT:-/work/runs_step}; DRONES="0" ;;   # only drone 0 flies
+    lawnmower) OUT=${OUT:-runs};      DRONES="0 1 2 3" ;;
+    step)      OUT=${OUT:-runs_step}; DRONES="0" ;;   # only drone 0 flies
     *) echo "EXPERIMENT must be lawnmower or step, not '$EXPERIMENT'"; exit 1 ;;
 esac
+case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac   # a relative OUT is inside the repo
 MODEL=${MODEL:-cf2x_T350}
 SPAWN_FILE=${SPAWN_FILE:-surg_four.txt}
 
@@ -157,10 +159,10 @@ run_one() {
     # exactly. env with no assignments is harmless for configs that set none.
     # shellcheck disable=SC2086
     # CF_TRUTH_DIR makes the sim write each drone's true position into the run folder.
-    local truth=""
-    [ "$NO_TRUTH" = "1" ] || truth="CF_TRUTH_DIR=$dir CF_TRUTH_RATE_HZ=$TRUTH_RATE_HZ"
+    local truth=()
+    [ "$NO_TRUTH" = "1" ] || truth=("CF_TRUTH_DIR=$dir" "CF_TRUTH_RATE_HZ=$TRUTH_RATE_HZ")
     # shellcheck disable=SC2086
-    env $envs $truth CF_POSE_SEED="$k" nohup bash /work/launch_headless.sh \
+    env $envs "${truth[@]}" CF_POSE_SEED="$k" nohup bash "$ROOT/sim/launch_headless.sh" \
         -m "$MODEL" -f "$SPAWN_FILE" $flags > "$dir/sim.log" 2>&1 &
 
     # Wait until all four firmware instances have connected to the sim.
@@ -181,9 +183,9 @@ run_one() {
     fi
     sleep 5   # let the firmware finish sensor calibration
 
-    local fly=(/work/fly_lawnmower.py)
+    local fly=("$ROOT/flight/fly_lawnmower.py")
     # shellcheck disable=SC2206
-    [ "$EXPERIMENT" = "step" ] && fly=(/work/fly_step_response.py --sim $STEP_ARGS)
+    [ "$EXPERIMENT" = "step" ] && fly=("$ROOT/flight/fly_step_response.py" --sim $STEP_ARGS)
     if LOG_DIR="$dir" timeout 240 python3 "${fly[@]}" > "$dir/fly.log" 2>&1; then
         echo "  ok"
     else
@@ -196,7 +198,7 @@ run_one() {
     stop_sim
 }
 
-cd /work
+cd "$ROOT"
 for name in "${ORDER[@]}"; do
     if [ -z "${FLAGS[$name]+set}" ] && [ -z "${ENVS[$name]+set}" ]; then
         echo "Unknown config '$name'."
@@ -210,7 +212,7 @@ done
 
 echo
 if [ "$EXPERIMENT" = "step" ]; then
-    echo "Done. Score with: python3 /work/analyze_step.py $OUT"
+    echo "Done. Score with: python3 analysis/analyze_step.py $OUT"
 else
-    echo "Done. Compare with: python3 /work/compare_runs.py $OUT"
+    echo "Done. Compare with: python3 analysis/compare_runs.py $OUT"
 fi

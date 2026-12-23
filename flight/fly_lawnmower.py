@@ -11,7 +11,7 @@ Verified on the first run (2026-10-20), with the sim in the Docker container:
     surg_four.txt (0,0 / 1,0 / 2,0 / 3,0).
 
 Usage (inside the container, with the sim already running):
-    python3 fly_lawnmower.py
+    python3 flight/fly_lawnmower.py
 """
 import csv
 import os
@@ -24,9 +24,10 @@ from cflib.positioning.position_hl_commander import PositionHlCommander
 
 from lawnmower_path import HEIGHT, N_DRONES, VELOCITY, spawn, strip_waypoints
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 BASE_PORT = 19850
-# Where logs are written. run_sweep.sh sets LOG_DIR per run; default is ./logs.
-LOG_DIR = os.environ.get("LOG_DIR", "logs")
+# Where logs are written. run_sweep.sh sets LOG_DIR per run; default is logs/ in the repo.
+LOG_DIR = os.environ.get("LOG_DIR") or os.path.join(ROOT, "logs")
 
 URIS = [f"udp://127.0.0.1:{BASE_PORT + i}" for i in range(N_DRONES)]
 STARTS = {URIS[i]: spawn(i) for i in range(N_DRONES)}  # must match agents.txt
@@ -92,7 +93,7 @@ def summarize():
 def main():
     os.makedirs(LOG_DIR, exist_ok=True)
     cflib.crtp.init_drivers()
-    factory = CachedCfFactory(rw_cache="./cache")
+    factory = CachedCfFactory(rw_cache=os.path.join(ROOT, "cache"))
     with Swarm(URIS, factory=factory) as swarm:
         swarm.reset_estimators()
         swarm.parallel_safe(fly, args_dict={uri: [i] for i, uri in enumerate(URIS)})

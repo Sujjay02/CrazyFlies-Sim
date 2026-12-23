@@ -27,14 +27,15 @@ orientation yet, and dies with "mj_ray: vector length is too small".
 The patch is idempotent. It shares the backup file crazysim.py.orig with
 apply_pose_patch.py (created only if it does not exist yet).
 
-Usage:  python3 apply_motor_patch.py [path/to/crazysim.py]
+Usage:  python3 sim/apply_motor_patch.py [path/to/crazysim.py]
 """
 import os
 import shutil
 import sys
 
-DEFAULT_PATH = ("/work/CrazySim/crazyflie-firmware/tools/crazyflie-simulation/"
-                "simulator_files/mujoco/crazysim.py")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_PATH = os.path.join(ROOT, "CrazySim/crazyflie-firmware/tools/crazyflie-simulation",
+                            "simulator_files/mujoco/crazysim.py")
 MARKER = "# --- motor-params patch (apply_motor_patch.py) ---"
 ANCHOR = "MOTOR_PARAMS: dict[str, MotorParams] = _load_motor_params()\n"
 
@@ -90,7 +91,7 @@ EDITS = [
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PATH
     if not os.path.isfile(path):
-        print(f"apply_motor_patch: {path} not found; run build_crazysim.sh first")
+        print(f"apply_motor_patch: {path} not found; run sim/build_crazysim.sh first")
         return 1
     with open(path) as fh:
         src = fh.read()

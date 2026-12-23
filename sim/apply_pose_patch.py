@@ -36,14 +36,15 @@ compare_runs.py shows it.
 The patch is idempotent, can upgrade a clone patched by an older version, and keeps a
 backup at crazysim.py.orig.
 
-Usage:  python3 apply_pose_patch.py [path/to/crazysim.py]
+Usage:  python3 sim/apply_pose_patch.py [path/to/crazysim.py]
 """
 import os
 import shutil
 import sys
 
-DEFAULT_PATH = ("/work/CrazySim/crazyflie-firmware/tools/crazyflie-simulation/"
-                "simulator_files/mujoco/crazysim.py")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_PATH = os.path.join(ROOT, "CrazySim/crazyflie-firmware/tools/crazyflie-simulation",
+                            "simulator_files/mujoco/crazysim.py")
 MARKER_POSE = "# --- pose-link patch (apply_pose_patch.py) ---"
 MARKER_TRUTH = "# --- truth-log patch (apply_pose_patch.py) ---"
 MARKER_PACING = "# --- pacing patch (apply_pose_patch.py) ---"

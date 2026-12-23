@@ -20,9 +20,9 @@ Files written to the run folder (LOG_DIR if set, otherwise runs_step/<name>_<k>/
 Run on the HOST for real drones (the container cannot see the USB radio); inside the
 container, with the sim running, for --sim:
 
-    python3 fly_step_response.py --sim                       # dry run in CrazySim
-    python3 fly_step_response.py --axis x                    # real drone 0, x steps
-    python3 fly_step_response.py --axis z --amp 0.3          # vertical steps
+    python3 flight/fly_step_response.py --sim                       # dry run in CrazySim
+    python3 flight/fly_step_response.py --axis x                    # real drone 0, x steps
+    python3 flight/fly_step_response.py --axis z --amp 0.3          # vertical steps
 
 Same safety approach as fly_lawnmower_hw.py: pre-flight checks, geofence around the
 arena, lands on Ctrl-C, lost link or any error, and stops the motors if the drone tips
@@ -50,7 +50,7 @@ from cflib.utils.reset_estimator import reset_estimator
 
 from lawnmower_path import ARENA, HEIGHT, spawn
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 SIM_BASE_PORT = 19850
 # EDIT: radio channel and per-drone address, as in fly_lawnmower_hw.py.
 HW_URI = "radio://0/80/2M/E7E7E7E7E{i}"
@@ -147,7 +147,7 @@ def make_run_dir(name):
     if env:
         os.makedirs(env, exist_ok=True)
         return env
-    base = os.path.join(HERE, "runs_step")
+    base = os.path.join(ROOT, "runs_step")
     os.makedirs(base, exist_ok=True)
     used = [int(m.group(1)) for d in os.listdir(base)
             if (m := re.fullmatch(re.escape(name) + r"_(\d+)", d))]
@@ -285,7 +285,7 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: (print("\nCtrl-C: landing"), ABORT.set()))
     cflib.crtp.init_drivers()
 
-    with SyncCrazyflie(uri, cf=Crazyflie(rw_cache=os.path.join(HERE, "cache"))) as scf:
+    with SyncCrazyflie(uri, cf=Crazyflie(rw_cache=os.path.join(ROOT, "cache"))) as scf:
         scf.cf.connection_lost.add_callback(
             lambda u, msg: (print(f"LINK LOST: {msg}"), ABORT.set()))
         reset_estimator(scf)

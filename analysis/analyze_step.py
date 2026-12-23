@@ -21,7 +21,7 @@ mass difference between sim and hardware.
 Steps away from the start point ("out") and back ("back") are reported separately,
 since asymmetry (gravity, thrust saturation, battery) is itself a finding.
 
-Usage:  python3 analyze_step.py [runs_step_dir]
+Usage:  python3 analysis/analyze_step.py [runs_step_dir]
 Writes summary_step_per_run.csv and summary_step_by_config.csv into that folder.
 """
 import csv
@@ -34,6 +34,8 @@ import sys
 from collections import defaultdict
 
 import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 
 NAN = float("nan")
 METRICS = ["delay_s", "rise_s", "overshoot_pct", "settle_s", "sse_m"]
@@ -133,8 +135,7 @@ def fmt(v, digits=3):
 
 
 def main():
-    runs_dir = sys.argv[1] if len(sys.argv) > 1 else (
-        "/work/runs_step" if os.path.isdir("/work/runs_step") else "runs_step")
+    runs_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "runs_step")
     by_cfg, rows, skipped = defaultdict(list), [], []
     for d in sorted(glob.glob(os.path.join(runs_dir, "*_*"))):
         m = re.match(r"(.+)_(\d+)$", os.path.basename(d))
