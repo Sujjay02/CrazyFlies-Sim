@@ -17,6 +17,17 @@ the sim-to-real gap each one explains:
   CF_MASS_SCALE     multiplies the drone mass. 1.1 = 10% heavier (extra deck, tape,
                     battery). Default 1.
 
+It can also drain a pretend battery. Stock CrazySim has none: pm.vbat always reads 4.2 V.
+Every drone's voltage falls in a straight line from when its motors start:
+
+  CF_BATT_DROP_V_PER_MIN     volts lost per minute. Unset or 0 = no battery model.
+  CF_BATT_START_V            voltage at take-off. Default 4.1.
+  CF_BATT_THRUST_LOSS_PER_V  fraction of thrust lost per volt below 4.2 V. 0.2 = 20% less
+                             thrust at 3.2 V. Default 0.
+
+These are made-up numbers for testing the low-battery landing and analyze_battery.py, not
+a model of a real cell.
+
 With none set the behaviour is identical to stock CrazySim. The values in effect are
 printed once at start-up, prefixed "[crazysim] control patch".
 
@@ -80,11 +91,48 @@ GROUND_BLOCK = f'''\
 
 '''
 
+# Pretend battery: three small edits to DroneAgent.
+BATT_MARKER = "# --- battery patch (apply_motor_patch.py) ---"
+BATT_ANCHOR = "    def _pwm_to_rpm(self, pwm: int) -> float:\n"
+BATT_BLOCK = f'''\
+    {BATT_MARKER}
+    _batt_drop = float(os.environ.get('CF_BATT_DROP_V_PER_MIN', '').strip() or 0)
+    _batt_start = float(os.environ.get('CF_BATT_START_V', '').strip() or 4.1)
+    _batt_loss = float(os.environ.get('CF_BATT_THRUST_LOSS_PER_V', '').strip() or 0)
+    _batt_gain = 1.0      # thrust multiplier at the present voltage
+    _batt_t0 = None       # when the motors started
+    _batt_sent = 0.0
+
+    def _update_battery(self, pwms):
+        """Drain the pretend battery and report its voltage to the firmware at 10 Hz."""
+        now = time.monotonic()
+        if self._batt_drop <= 0 or now - self._batt_sent < 0.1:
+            return
+        self._batt_sent = now
+        if self._batt_t0 is None and max(pwms) >= 7000:
+            self._batt_t0 = now
+        minutes = (now - self._batt_t0) / 60.0 if self._batt_t0 is not None else 0.0
+        volts = max(self._batt_start - self._batt_drop * minutes, 2.5)
+        self._batt_gain = max(1.0 - self._batt_loss * (4.2 - volts), 0.0)
+        # SENSOR_BATT_SIM packet: type 4, then the voltage as a float32
+        self._sock.sendto(struct.pack('<BBf', CRTP_HDR_SIM, 4, volts), self._firmware_addr)
+
+'''
+BATT_GAIN_MARKER = "self._params.pwm_thrust_full * self._batt_gain"
+BATT_GAIN_ANCHOR = "        thrust = (pwm / 65535.0) * self._params.pwm_thrust_full\n"
+BATT_CALL_MARKER = "self._update_battery((m0, m1, m2, m3))"
+BATT_CALL_ANCHOR = "                m0, m1, m2, m3 = struct.unpack_from('<HHHH', data, 1)\n"
+
 # (name, marker, anchor, replacement). Each is applied on its own, so a clone that
 # already has an older version of this patch gets only what it is missing.
 EDITS = [
     ("motor-params", MARKER, ANCHOR, ANCHOR + "\n" + BLOCK),
     ("ground-effect fix", GROUND_MARKER, GROUND_ANCHOR, GROUND_BLOCK + GROUND_ANCHOR),
+    ("battery", BATT_MARKER, BATT_ANCHOR, BATT_BLOCK + BATT_ANCHOR),
+    ("battery thrust", BATT_GAIN_MARKER, BATT_GAIN_ANCHOR,
+     f"        thrust = (pwm / 65535.0) * {BATT_GAIN_MARKER}\n"),
+    ("battery update", BATT_CALL_MARKER, BATT_CALL_ANCHOR,
+     BATT_CALL_ANCHOR + f"                {BATT_CALL_MARKER}\n"),
 ]
 
 

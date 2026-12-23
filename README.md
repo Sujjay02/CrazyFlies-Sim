@@ -28,13 +28,14 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `sim/run_sweep.sh` | Fly many configs with repeats, one log folder per run |
 | `sim/agents.txt` | Four spawn positions, 1 m apart along x |
 | `sim/apply_pose_patch.py` | Patches CrazySim: position noise, latency, dropout and rate, true-position logs, real-time pacing (applied by `launch_headless.sh`) |
-| `sim/apply_motor_patch.py` | Patches CrazySim: motor lag, thrust and mass scales, and a `--ground-effect` crash fix (applied by `launch_headless.sh`) |
+| `sim/apply_motor_patch.py` | Patches CrazySim: motor lag, thrust and mass scales, a pretend draining battery, and a `--ground-effect` crash fix (applied by `launch_headless.sh`) |
 | `flight/lawnmower_path.py` | The sweep geometry (waypoints, height, spawn points), shared by flight and analysis |
 | `flight/fly_lawnmower.py` | Simulated drones each sweep one strip of a 4 m x 4 m arena |
-| `flight/fly_lawnmower_hw.py` | The same sweep on real Crazyflies, with pre-flight checks, a geofence and Ctrl-C landing; `--sim` is a dry run |
+| `flight/fly_lawnmower_hw.py` | The same sweep on real Crazyflies, with pre-flight checks, a geofence, a low-battery landing and Ctrl-C landing; `--drain` hovers until the battery is low; `--sim` is a dry run |
 | `flight/fly_step_response.py` | Flies one drone through position steps, in the sim (`--sim`) or on hardware |
 | `analysis/compare_runs.py` | Scores sweeps and compares configs (and, later, hardware runs) |
 | `analysis/analyze_step.py` | Scores step responses: delay, rise time, overshoot, settling, hover thrust |
+| `analysis/analyze_battery.py` | Fits hover thrust against battery voltage from `--drain` flights |
 
 CrazySim and cflib are cloned into the repo root by the build script, and run outputs
 (`logs/`, `runs/`, `runs_*/`) land there too. None of these are tracked (see
