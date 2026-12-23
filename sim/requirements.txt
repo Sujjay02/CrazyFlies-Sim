@@ -1,0 +1,7 @@
+# Python packages for the simulator, installed by sim/build_crazysim.sh.
+# These are the newest versions that still support the container's Python 3.10.
+mujoco==3.17.0
+numpy==2.2.6
+scipy==1.15.3
+Jinja2==3.1.6
+tomli==2.5.0

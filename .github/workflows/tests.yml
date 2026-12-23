@@ -1,0 +1,53 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]   # the container's version, and Ubuntu 24.04's
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m pytest
+
+  # The pinned CrazySim must still accept our patches, and the flight scripts must
+  # still load with the pinned Crazyflie library. Nothing is built or flown here.
+  pinned-versions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Patch the pinned CrazySim
+        run: |
+          source sim/versions.env
+          git clone --quiet --filter=blob:none https://github.com/gtfactslab/CrazySim.git
+          git -C CrazySim checkout --quiet --detach "$CRAZYSIM_COMMIT"
+          git -C CrazySim submodule update --init --filter=blob:none crazyflie-firmware
+          git -C CrazySim/crazyflie-firmware submodule update --init --filter=blob:none tools/crazyflie-simulation
+          python sim/apply_pose_patch.py
+          python sim/apply_motor_patch.py
+          python -m py_compile CrazySim/crazyflie-firmware/tools/crazyflie-simulation/simulator_files/mujoco/crazysim.py
+      - name: Load the flight scripts with the pinned Crazyflie library
+        run: |
+          source sim/versions.env
+          python -m pip install -r sim/requirements.txt \
+              "cflib @ git+https://github.com/bitcraze/crazyflie-lib-python.git@$CFLIB_COMMIT"
+          for f in flight/fly_*.py; do
+              echo "$f"
+              PYTHONPATH=flight python -c "import importlib, sys; importlib.import_module(sys.argv[1])" "$(basename "$f" .py)"
+          done
