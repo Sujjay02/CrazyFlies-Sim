@@ -13,6 +13,9 @@
 #   STEP_ARGS="--axis z" OUT=runs_step_z EXPERIMENT=step bash sim/run_sweep.sh ...
 #                                                # extra options for fly_step_response.py
 #   REPEATS=5 bash sim/run_sweep.sh            # more repeats
+#   FIRST_RUN=101 bash sim/run_sweep.sh all    # number runs from 101: new noise seeds, same settings
+#   EXTRA_FLAGS="--wind-speed 0.5" bash sim/run_sweep.sh all
+#                                                # extra CrazySim flags on every config
 #   SKIP_EXISTING=1 bash sim/run_sweep.sh ...  # redo only runs that have no logs yet
 #   NO_TRUTH=1 OUT=runs_ab bash sim/run_sweep.sh baseline
 #                                                # no ground-truth logging (A/B check of its cost)
@@ -34,6 +37,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # repo root (/work in 
 export PYTHONUNBUFFERED=1
 
 REPEATS=${REPEATS:-3}
+FIRST_RUN=${FIRST_RUN:-1}             # number of the first run; it also seeds the pose noise
+EXTRA_FLAGS=${EXTRA_FLAGS:-}
 EXPERIMENT=${EXPERIMENT:-lawnmower}   # lawnmower or step
 STEP_ARGS=${STEP_ARGS:-}
 case "$EXPERIMENT" in
@@ -83,16 +88,20 @@ declare -A ENVS=(
     [thrust80]="CF_THRUST_SCALE=0.8"
     [mass110]="CF_MASS_SCALE=1.1"
     [mass120]="CF_MASS_SCALE=1.2"
+    # Joint configs for analysis/gap_analysis.py: every control factor at once, and every
+    # navigation and control factor at once. "all" must be pose_all plus control_all.
+    [control_all]="CF_TAU_SCALE=1.5 CF_THRUST_SCALE=0.9 CF_MASS_SCALE=1.1"
 )
+ENVS[all]="${ENVS[pose_all]} ${ENVS[control_all]}"
 
 PHYSICS_ORDER=(baseline noise downwash noise_downwash ground)
 POSE_ORDER=(pose30 pose_noise1 pose_noise3 pose_lat50 pose_drop30 pose_all)
-CONTROL_ORDER=(tau150 tau200 thrust90 thrust80 mass110 mass120)
+CONTROL_ORDER=(tau150 tau200 thrust90 thrust80 mass110 mass120 control_all)
 
 # Arguments are config names or the groups "physics", "pose" and "control".
 ORDER=()
 if [ "$#" -eq 0 ]; then
-    ORDER=("${PHYSICS_ORDER[@]}" "${POSE_ORDER[@]}" "${CONTROL_ORDER[@]}")
+    ORDER=("${PHYSICS_ORDER[@]}" "${POSE_ORDER[@]}" "${CONTROL_ORDER[@]}" all)
 else
     for arg in "$@"; do
         case "$arg" in
@@ -202,11 +211,11 @@ cd "$ROOT"
 for name in "${ORDER[@]}"; do
     if [ -z "${FLAGS[$name]+set}" ] && [ -z "${ENVS[$name]+set}" ]; then
         echo "Unknown config '$name'."
-        echo "Known: ${PHYSICS_ORDER[*]} ${POSE_ORDER[*]} ${CONTROL_ORDER[*]}   (groups: physics, pose, control)"
+        echo "Known: ${PHYSICS_ORDER[*]} ${POSE_ORDER[*]} ${CONTROL_ORDER[*]} all   (groups: physics, pose, control)"
         exit 1
     fi
-    for k in $(seq 1 "$REPEATS"); do
-        run_one "$name" "$k" "${FLAGS[$name]-}" "${ENVS[$name]-}"
+    for k in $(seq "$FIRST_RUN" $((FIRST_RUN + REPEATS - 1))); do
+        run_one "$name" "$k" "${FLAGS[$name]-} $EXTRA_FLAGS" "${ENVS[$name]-}"
     done
 done
 

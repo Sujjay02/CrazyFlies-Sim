@@ -19,7 +19,7 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `sim/` | Build, launch and sweep the simulator |
 | `flight/` | Scripts that fly drones, simulated or real |
 | `analysis/` | Scripts that score logged flights |
-| `docs/` | [Parameter sweep](docs/parameter-sweep.md): configs, position noise, ground truth, lag and speed. [Control loop](docs/control-loop.md): motor, thrust and mass scaling, step response |
+| `docs/` | [Parameter sweep](docs/parameter-sweep.md): configs, position noise, ground truth, lag and speed. [Control loop](docs/control-loop.md): motor, thrust and mass scaling, step response. [Gap analysis](docs/gap-analysis.md): what share of the gap each factor closes |
 
 | File | Purpose |
 | --- | --- |
@@ -35,6 +35,7 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `flight/fly_step_response.py` | Flies one drone through position steps, in the sim (`--sim`) or on hardware |
 | `analysis/compare_runs.py` | Scores sweeps and compares configs (and, later, hardware runs) |
 | `analysis/analyze_step.py` | Scores step responses: delay, rise time, overshoot, settling, hover thrust |
+| `analysis/gap_analysis.py` | How much of the sim-to-real gap navigation, control and each factor close |
 
 CrazySim and cflib are cloned into the repo root by the build script, and run outputs
 (`logs/`, `runs/`, `runs_*/`) land there too. None of these are tracked (see
