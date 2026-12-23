@@ -50,14 +50,14 @@ The sweep's `pose` configs are `pose30` (30 Hz, nothing else degraded), `pose_no
 `pose_noise3`, `pose_lat50`, `pose_drop30` and `pose_all`. Compare them with `pose30`,
 not `baseline`, since dropping from 1 kHz to 30 Hz changes the flight on its own;
 `compare_runs.py` does this automatically in its "change vs reference" table. The
-levels in `run_sweep.sh` are placeholders: replace them with the noise, latency, rate and
-dropout you measure on the real Crazyflies. Run just these with
+levels in `run_sweep.sh` are placeholders: replace them with the noise, rate and
+dropout you measure on the real Crazyflies ([how to](bench-measurements.md)). Run just these with
 `bash sim/run_sweep.sh pose`.
 
 Two caveats. The firmware's position filter assumes 1 cm of noise on external
 positions by default (parameter `locSrv.extPosStdDev`), so large injected noise is
-trusted more than it deserves; setting that parameter to your measured noise level is
-part of making the sim match the hardware. And the patch is tied to this version of
+trusted more than it deserves. Real Lighthouse drones do not use that parameter; see
+[bench measurements](bench-measurements.md) for the value that matches them. And the patch is tied to this version of
 CrazySim: if a CrazySim update changes the code it edits, the patch refuses to apply
 rather than guessing.
 
