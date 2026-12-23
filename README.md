@@ -19,11 +19,14 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `sim/` | Build, launch and sweep the simulator |
 | `flight/` | Scripts that fly drones, simulated or real |
 | `analysis/` | Scripts that score logged flights |
+| `tests/` | Automated tests for the analysis, the sweep geometry and the simulator patches |
 | `docs/` | [Parameter sweep](docs/parameter-sweep.md): configs, position noise, ground truth, lag and speed. [Control loop](docs/control-loop.md): motor, thrust and mass scaling, step response |
 
 | File | Purpose |
 | --- | --- |
 | `sim/build_crazysim.sh` | Clone and build CrazySim, install cflib from source, MuJoCo deps |
+| `sim/versions.env` | The exact CrazySim and cflib commits the build script downloads |
+| `sim/requirements.txt` | The exact Python package versions the build script installs |
 | `sim/launch_headless.sh` | Start the sim with no viewer window (no X display needed) |
 | `sim/run_sweep.sh` | Fly many configs with repeats, one log folder per run |
 | `sim/agents.txt` | Four spawn positions, 1 m apart along x |
@@ -100,6 +103,27 @@ python3 analysis/compare_runs.py          # table of mean +/- std per config
 
 See [docs/parameter-sweep.md](docs/parameter-sweep.md) for all the configs and what the
 columns mean, and [docs/control-loop.md](docs/control-loop.md) for the step response.
+
+## Tests
+
+```bash
+python3 -m pip install -r tests/requirements.txt   # once, ideally in a virtual environment
+python3 -m pytest
+```
+
+They take a few seconds and need no simulator or drones. GitHub runs them on every pull
+request, and also checks that the pinned CrazySim still accepts the patches and that the
+flight scripts load with the pinned cflib. They do not fly anything, so still fly a
+baseline before `dev` goes to `main`.
+
+## Pinned versions
+
+`sim/versions.env` and `sim/requirements.txt` fix the versions of the main things the build
+script downloads, so a later build gives the same simulator and firmware. A CrazySim or
+cflib folder you already have is used as it is, with a warning if it is on another commit.
+
+To upgrade, change the commit or version, build in a fresh clone, and check that a
+baseline still flies at rtf 1.00 with the usual tracking error.
 
 ## Dry run of the hardware script
 

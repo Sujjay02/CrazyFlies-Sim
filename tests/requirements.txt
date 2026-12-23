@@ -1,0 +1,4 @@
+# What the tests need. numpy's version comes from the simulator's pins.
+-c ../sim/requirements.txt
+numpy
+pytest==9.2.0
