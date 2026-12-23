@@ -17,9 +17,10 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | --- | --- |
 | `docker/` | `Dockerfile` (Ubuntu 22.04, Gazebo Garden, build prerequisites) and `run_container.sh`, which opens a shell with this repo mounted at `/work` |
 | `sim/` | Build, launch and sweep the simulator |
-| `flight/` | Scripts that fly drones, simulated or real |
+| `flight/` | Scripts that fly drones, simulated or real, and bench measurements (motors off) |
 | `analysis/` | Scripts that score logged flights |
-| `docs/` | [Parameter sweep](docs/parameter-sweep.md): configs, position noise, ground truth, lag and speed. [Control loop](docs/control-loop.md): motor, thrust and mass scaling, step response |
+| `docs/` | [Parameter sweep](docs/parameter-sweep.md): configs, position noise, ground truth, lag and speed. [Control loop](docs/control-loop.md): motor, thrust and mass scaling, step response. [Bench measurements](docs/bench-measurements.md): radio latency and Lighthouse noise |
+| `tests/` | Tests that need no hardware or simulator |
 
 | File | Purpose |
 | --- | --- |
@@ -33,6 +34,8 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `flight/fly_lawnmower.py` | Simulated drones each sweep one strip of a 4 m x 4 m arena |
 | `flight/fly_lawnmower_hw.py` | The same sweep on real Crazyflies, with pre-flight checks, a geofence and Ctrl-C landing; `--sim` is a dry run |
 | `flight/fly_step_response.py` | Flies one drone through position steps, in the sim (`--sim`) or on hardware |
+| `flight/bench_radio_latency.py` | Radio round-trip time, one drone connected vs four |
+| `flight/bench_lighthouse_noise.py` | Lighthouse noise, update rate and dropout, as simulator settings |
 | `analysis/compare_runs.py` | Scores sweeps and compares configs (and, later, hardware runs) |
 | `analysis/analyze_step.py` | Scores step responses: delay, rise time, overshoot, settling, hover thrust |
 
