@@ -11,6 +11,11 @@ Anything else (single drone, hover, sim dry run) gets a different name so it
 never gets mixed into the "hw" row. If a flight is aborted, its drone<i>.csv files are
 moved to a failed/ subfolder, so compare_runs.py skips it.
 
+Each run also gets power<i>.csv, with columns t_s, wall_s, phase, thrust, m1..m4, vbat:
+the controller's thrust command, the PWM each motor gets, and the battery voltage. A
+--drain flight hovers until the battery is low, to measure thrust against voltage. It
+is saved under runs_battery/, and analysis/analyze_battery.py fits it.
+
 Run on the HOST, not in the Docker container (the container cannot see the
 Crazyradio USB dongle):
 
@@ -19,6 +24,7 @@ Crazyradio USB dongle):
     python3 flight/fly_lawnmower_hw.py --drones 0 --hover     # first real flight
     python3 flight/fly_lawnmower_hw.py --drones 0             # one drone, full sweep
     python3 flight/fly_lawnmower_hw.py                        # all four, full sweep
+    python3 flight/fly_lawnmower_hw.py --drones 0 --drain     # hover until the battery is low
 
 Before the first real flight:
   * Give each Crazyflie its own radio address and the same channel (cfclient,
@@ -32,8 +38,12 @@ Before the first real flight:
 Safety built in: pre-flight checks (estimate settled, near the expected start,
 battery), a geofence around the arena that lands all drones if any leaves it, crash
 detection (a drone that tips over has its motors stopped and the others land), a
-lost-link handler, and Ctrl-C = land all. There is no in-flight battery check:
-fly short sessions with fresh batteries and keep a hand near Ctrl-C.
+lost-link handler, Ctrl-C = land all, and a low-battery landing. When a drone's voltage
+stays below --land-vbat for LOW_BATT_S seconds, a hovering drone lands on its own and a
+sweep lands everyone. The firmware switches itself off, in the air too, after 5 s below
+3.0 V, so --land-vbat cannot be set below 3.1. If the voltage readings stop, everyone
+lands. The low-battery landing has only been tested in CrazySim, so keep a hand near
+Ctrl-C.
 """
 import argparse
 import csv
@@ -64,9 +74,18 @@ SIM_URIS = [f"udp://127.0.0.1:{19850 + i}" for i in range(N_DRONES)]
 # The sweep needs little tilt. Past this a drone has tipped over: stop its motors.
 CRASH_TILT_DEG = 60.0
 
+LOW_BATT_S = 2.0        # voltage must stay low this long: ignores dips from hard moves
+STALE_VBAT_S = 3.0      # no voltage reading for this long: land
+MIN_LAND_VBAT = 3.1     # the firmware shuts down after 5 s below 3.0 V
+HOVER_SETTLE_S = 3.0    # wait after take-off before the hover counts as steady
+DRAIN_MAX_S = 900.0     # default time limit of a --drain hover
+
 ABORT = threading.Event()   # set by Ctrl-C, geofence, lost link or an error: land everyone
 SCFS = {}                   # drone index -> connected SyncCrazyflie
 CRASHED = set()             # indices of drones that tipped over (motors stopped)
+LOW_BATT = set()            # indices of drones whose battery is low
+PHASE = {}                  # drone index -> what it is doing, logged in power<i>.csv
+LAST_VBAT = {}              # drone index -> time of its latest voltage reading
 PRE = {}                    # drone index -> pre-flight readings
 ARGS = None
 ORIGIN = (0.0, 0.0)
@@ -174,6 +193,51 @@ def start_logging(scf, idx, run_dir):
         if outside_fence(x, y, z) and not ABORT.is_set():
             print(f"GEOFENCE: drone {idx} at ({x:.2f}, {y:.2f}, {z:.2f}): landing all")
             ABORT.set()
+        if time.time() - LAST_VBAT[idx] > STALE_VBAT_S and not ABORT.is_set():
+            print(f"BATTERY: no voltage from drone {idx} for {STALE_VBAT_S:.0f} s: landing all")
+            ABORT.set()
+
+    LAST_VBAT[idx] = time.time()
+    scf.cf.log.add_config(cfg)
+    cfg.data_received_cb.add_callback(on_data)
+    cfg.start()
+    return f, cfg
+
+
+def start_power_logging(scf, idx, run_dir):
+    """Log thrust command, motor PWM and battery voltage together, and watch for a low
+    battery. One log block, so thrust and voltage come from the same instant."""
+    f = open(os.path.join(run_dir, f"power{idx}.csv"), "w", newline="")
+    w = csv.writer(f)
+    w.writerow(["t_s", "wall_s", "phase", "thrust", "m1", "m2", "m3", "m4", "vbat"])
+    cfg = LogConfig(name="power", period_in_ms=ARGS.power_ms)
+    cfg.add_variable("stabilizer.thrust", "float")
+    for m in range(1, 5):
+        cfg.add_variable(f"motor.m{m}", "uint16_t")
+    cfg.add_variable("pm.vbat", "float")
+    low_since = None
+
+    def on_data(timestamp, data, _logconf):
+        nonlocal low_since
+        if f.closed:   # a last packet can arrive after logging stopped
+            return
+        v = data["pm.vbat"]
+        LAST_VBAT[idx] = time.time()
+        w.writerow([timestamp / 1000.0, f"{time.time():.4f}", PHASE.get(idx, "ground"),
+                    data["stabilizer.thrust"], *(data[f"motor.m{m}"] for m in range(1, 5)), v])
+        f.flush()
+        if v >= ARGS.land_vbat:
+            low_since = None
+            return
+        if low_since is None:
+            low_since = timestamp
+        if timestamp - low_since >= LOW_BATT_S * 1000 and idx not in LOW_BATT:
+            LOW_BATT.add(idx)
+            if ARGS.hover:
+                print(f"LOW BATTERY: drone {idx} at {v:.2f} V: landing it")
+            else:
+                print(f"LOW BATTERY: drone {idx} at {v:.2f} V: landing all")
+                ABORT.set()
 
     scf.cf.log.add_config(cfg)
     cfg.data_received_cb.add_callback(on_data)
@@ -181,9 +245,25 @@ def start_logging(scf, idx, run_dir):
     return f, cfg
 
 
+def hover(idx):
+    """Hold position until the time is up, the battery is low or everyone must land."""
+    t_start = time.time()
+    while not ABORT.is_set() and idx not in LOW_BATT:
+        elapsed = time.time() - t_start
+        if elapsed >= ARGS.hover_s:
+            if ARGS.drain:
+                print(f"  drone {idx}: time limit reached before the battery was low, landing")
+            break
+        if elapsed >= HOVER_SETTLE_S:
+            PHASE[idx] = "hover"
+        time.sleep(0.1)
+    PHASE[idx] = "landing"
+
+
 def fly(scf, idx, run_dir):
-    f, cfg = start_logging(scf, idx, run_dir)
+    logs = [start_logging(scf, idx, run_dir)]
     try:
+        logs.append(start_power_logging(scf, idx, run_dir))
         if ABORT.is_set():
             return
         sx, sy = PRE[idx]["start"]   # where the drone really is, in the Lighthouse frame
@@ -192,14 +272,14 @@ def fly(scf, idx, run_dir):
             default_velocity=VELOCITY, default_height=HEIGHT,
         ) as pc:
             if ARGS.hover:
-                t_end = time.time() + ARGS.hover_s
-                while time.time() < t_end and not ABORT.is_set():
-                    time.sleep(0.1)
+                hover(idx)
             else:
+                PHASE[idx] = "sweep"
                 for (x, y) in strip_waypoints(idx):
                     if ABORT.is_set():
                         break
                     pc.go_to(x + ORIGIN[0], y + ORIGIN[1])
+                PHASE[idx] = "landing"
             time.sleep(0.5)
             if idx in CRASHED:
                 stop_motors(scf, idx)
@@ -208,8 +288,9 @@ def fly(scf, idx, run_dir):
         ABORT.set()   # one drone failing lands the others
         raise
     finally:
-        cfg.stop()
-        f.close()
+        for f, cfg in logs:
+            cfg.stop()
+            f.close()
 
 
 def summarize(run_dir, drones):
@@ -228,8 +309,8 @@ def summarize(run_dir, drones):
               f"y [{min(ys):.2f}, {max(ys):.2f}], max z {max(zs):.2f}")
 
 
-def next_run_dir(name):
-    base = os.path.join(ROOT, "runs")
+def next_run_dir(name, parent):
+    base = os.path.join(ROOT, parent)
     os.makedirs(base, exist_ok=True)
     used = [int(m.group(1)) for d in os.listdir(base)
             if (m := re.fullmatch(re.escape(name) + r"_(\d+)", d))]
@@ -248,7 +329,15 @@ def parse_args():
     p.add_argument("--origin", nargs=2, type=float, default=[0.0, 0.0], metavar=("X", "Y"),
                    help="arena corner in the Lighthouse frame, metres (default 0 0)")
     p.add_argument("--hover", action="store_true", help="take off, hover, land (no sweep)")
-    p.add_argument("--hover-s", type=float, default=30.0, help="hover time, seconds")
+    p.add_argument("--hover-s", type=float, help="hover time, seconds (default 30; with --drain, a time limit of "
+                        f"{DRAIN_MAX_S:.0f})")
+    p.add_argument("--drain", action="store_true",
+                   help="hover until the battery is low, to measure thrust against voltage")
+    p.add_argument("--land-vbat", type=float, default=3.3,
+                   help="land when the battery stays below this many volts in flight")
+    p.add_argument("--power-ms", type=int,
+                   help="thrust and battery log period, ms (default 100 for a hover, 500 "
+                        "for a sweep to keep the radio free)")
     p.add_argument("--log-ms", type=int, default=100, help="position log period, ms")
     p.add_argument("--margin", type=float, default=0.4,
                    help="geofence margin outside the arena, metres")
@@ -257,7 +346,16 @@ def parse_args():
     p.add_argument("--min-vbat", type=float, default=3.8, help="minimum battery volts to fly")
     p.add_argument("--name", help="run folder prefix (default: hw for a full sweep)")
     p.add_argument("--yes", action="store_true", help="skip the take-off confirmation")
-    return p.parse_args()
+    a = p.parse_args()
+    a.hover = a.hover or a.drain
+    if a.hover_s is None:
+        a.hover_s = DRAIN_MAX_S if a.drain else 30.0
+    if a.power_ms is None:
+        a.power_ms = 100 if a.hover else 500
+    if a.land_vbat < MIN_LAND_VBAT:
+        p.error(f"--land-vbat must be at least {MIN_LAND_VBAT}: the firmware shuts down, "
+                "even in flight, after 5 s below 3.0 V")
+    return a
 
 
 def main():
@@ -278,6 +376,9 @@ def main():
 
     full_sweep = (not ARGS.hover) and drones == list(range(N_DRONES))
     name = ARGS.name or ("simtest" if ARGS.sim else "hw" if full_sweep else "hwtest")
+    parent = "runs"
+    if ARGS.drain:   # kept apart, so compare_runs.py does not score it as a sweep
+        name, parent = ARGS.name or ("sim" if ARGS.sim else "hw"), "runs_battery"
 
     signal.signal(signal.SIGINT, lambda *_: (print("\nCtrl-C: landing all"), ABORT.set()))
     threading.Thread(target=watcher, daemon=True).start()
@@ -303,13 +404,16 @@ def main():
             return 2
 
         what = f"hover {ARGS.hover_s:.0f} s" if ARGS.hover else "lawnmower sweep"
+        if ARGS.drain:
+            what = (f"hover until below {ARGS.land_vbat:.2f} V "
+                    f"(at most {ARGS.hover_s:.0f} s)")
         if not (ARGS.yes or ARGS.sim):
             input(f"\nDrones {drones}: {what}, arena origin {ORIGIN}. Area clear? "
                   "Enter to take off, Ctrl-C to land: ")
             if ABORT.is_set():
                 return 1
 
-        run_dir = next_run_dir(name)
+        run_dir = next_run_dir(name, parent)
         with open(os.path.join(run_dir, "meta.json"), "w") as fh:
             json.dump({"args": vars(ARGS), "uris": uris, "origin": ORIGIN,
                        "pre": PRE, "time": time.strftime("%Y-%m-%d %H:%M:%S")},
@@ -326,8 +430,8 @@ def main():
     log_dir = set_aside_logs(run_dir) if aborted else run_dir
     summarize(log_dir, drones)
     if aborted:
-        print("\nRun was ABORTED (Ctrl-C, geofence, crash or lost link): its logs are in "
-              "failed/, so it will not be scored.")
+        print("\nRun was ABORTED (Ctrl-C, geofence, crash, low battery or lost link): its "
+              "position logs are in failed/, so it will not be scored.")
         return 1
     return 0
 
