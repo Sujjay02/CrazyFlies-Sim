@@ -6,6 +6,8 @@ run_sweep.sh), computes the metrics below per run, and prints mean +/- std per
 config. The same script can score hardware runs later: put real logs in
 runs/hw_<k>/ with the same CSV columns (t_s, x, y, z) and they show up as the
 config "hw", next to the simulated ones. That is the sim-to-real comparison.
+Hardware runs flown with --origin are scored in arena coordinates: the origin saved in
+the run's meta.json is subtracted first. Aborted flights (logs in failed/) are left out.
 
 ESTIMATE metrics, from the position the drone believes it has (works for hardware too).
 Airborne samples only, z > 0.15 m, so takeoff and landing are excluded:
@@ -51,6 +53,7 @@ Usage:  python3 analysis/compare_runs.py [runs_dir]        (default: runs/ in th
 """
 import csv
 import glob
+import json
 import math
 import os
 import re
@@ -96,6 +99,16 @@ def load_truth(path):
     a = np.array([[float(r["wall_s"]), float(r["x"]), float(r["y"]), float(r["z"]),
                    float(r["sim_s"])] for r in rows])
     return a[np.argsort(a[:, 0])]
+
+
+def load_origin(run_dir):
+    """Arena corner (x, y) in the frame the run was logged in: the --origin recorded by
+    fly_lawnmower_hw.py, or (0, 0) for runs without a meta.json (simulated sweeps)."""
+    path = os.path.join(run_dir, "meta.json")
+    if not os.path.exists(path):
+        return np.zeros(2)
+    with open(path) as fh:
+        return np.array(json.load(fh).get("origin", (0.0, 0.0)), dtype=float)
 
 
 def best_lag(sq_by_lag):
@@ -166,9 +179,10 @@ def interp_xyz(tr, t):
     return np.column_stack([np.interp(t, tr[:, 0], tr[:, k]) for k in (1, 2, 3)])
 
 
-def score_truth(run_dir, ests):
+def score_truth(run_dir, ests, origin):
     """Ground-truth metrics for one run, or None when the run has no truth logs or
-    its estimate logs carry no wall-clock column. ests: per-drone estimate arrays."""
+    its estimate logs carry no wall-clock column. ests: per-drone estimate arrays,
+    already in arena coordinates; origin is subtracted from the truth to match."""
     truths = []
     for i in range(N_DRONES):
         p = os.path.join(run_dir, f"truth_drone{i}.csv")
@@ -177,6 +191,7 @@ def score_truth(run_dir, ests):
         tr = load_truth(p)
         if tr is None or len(tr) < 10:
             return None
+        tr[:, 1:3] -= origin
         truths.append(tr)
     if any(np.all(np.isnan(e[:, 4])) for e in ests):
         return None
@@ -237,11 +252,14 @@ def score_truth(run_dir, ests):
 
 def score_run(run_dir):
     per_drone, ests = [], []
+    origin = load_origin(run_dir)
     for i in range(N_DRONES):
         path = os.path.join(run_dir, f"drone{i}.csv")
         if not os.path.exists(path):
             return None
         a = load(path)
+        if a is not None:
+            a[:, 1:3] -= origin   # Lighthouse frame -> arena frame
         m = drone_metrics(i, a) if a is not None else None
         if m is None:
             return None
@@ -255,7 +273,7 @@ def score_run(run_dir):
         "t_air": float(np.mean([m["t_air"] for m in per_drone])),
         "sep_min": separation(per_drone),
     }
-    truth = score_truth(run_dir, ests)
+    truth = score_truth(run_dir, ests, origin)
     out.update(truth if truth is not None else {m: NAN for m in TRUTH_METRICS})
     return out
 
@@ -328,6 +346,15 @@ def fmt_cell(v, m):
     return f"{mean:>9.3f}+-{std:<5.3f}"
 
 
+def print_skipped(runs_dir, skipped):
+    failed = [d for d in skipped if os.path.isdir(os.path.join(runs_dir, d, "failed"))]
+    rest = [d for d in skipped if d not in failed]
+    if failed:
+        print("Skipped (aborted or failed flights):", ", ".join(failed))
+    if rest:
+        print("Skipped (missing or empty logs):", ", ".join(rest))
+
+
 def main():
     default = os.path.join(ROOT, "runs")
     runs_dir = sys.argv[1] if len(sys.argv) > 1 else default
@@ -350,8 +377,7 @@ def main():
 
     if not by_config:
         print(f"No scorable runs found in {runs_dir}")
-        if skipped:
-            print("Skipped (missing or empty logs):", ", ".join(skipped))
+        print_skipped(runs_dir, skipped)
         return 1
 
     with open(os.path.join(runs_dir, "summary_per_run.csv"), "w", newline="") as fh:
@@ -425,8 +451,7 @@ def main():
 
     print("\nUnits: metres, except t_air in seconds and est_lag_ms in milliseconds. "
           "Wrote summary_per_run.csv and summary_by_config.csv to", runs_dir)
-    if skipped:
-        print("Skipped (missing or empty logs):", ", ".join(skipped))
+    print_skipped(runs_dir, skipped)
     return 0
 
 

@@ -16,6 +16,8 @@ Files written to the run folder (LOG_DIR if set, otherwise runs_step/<name>_<k>/
   att.csv       wall_s, roll, pitch, thrust   attitude and the thrust command (PWM)
   vbat.csv      wall_s, vbat             battery voltage, twice a second
   meta.json     arguments, start state, battery, controller
+If the flight is aborted, drone<i>.csv is moved to a failed/ subfolder, so
+analyze_step.py counts it as a failed flight instead of scoring it.
 
 Run on the HOST for real drones (the container cannot see the USB radio); inside the
 container, with the sim running, for --sim:
@@ -49,6 +51,7 @@ from cflib.crazyflie.syncLogger import SyncLogger
 from cflib.utils.reset_estimator import reset_estimator
 
 from lawnmower_path import ARENA, HEIGHT, spawn
+from run_files import set_aside_logs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 SIM_BASE_PORT = 19850
@@ -335,12 +338,18 @@ def main():
                        "plan": step_plan(), "time": time.strftime("%Y-%m-%d %H:%M:%S")},
                       fh, indent=2)
         print(f"Logging to {run_dir}")
-        fly(scf, run_dir, start)
+        try:
+            fly(scf, run_dir, start)
+        except Exception:
+            print(f"Flight FAILED: log moved to {set_aside_logs(run_dir)}, not scored.")
+            raise
+        # Read the flag before disconnecting: a link lost after landing is not an abort.
+        aborted = ABORT.is_set()
 
-    if ABORT.is_set():
-        print("Run was ABORTED: do not score it.")
+    if aborted:
+        print(f"Run was ABORTED: log moved to {set_aside_logs(run_dir)}, not scored.")
         return 1
-    print(f"Done. Score with: python3 analyze_step.py")
+    print("Done. Score with: python3 analysis/analyze_step.py")
     return 0
 
 

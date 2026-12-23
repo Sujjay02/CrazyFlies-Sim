@@ -8,7 +8,8 @@ The sweep geometry comes from lawnmower_path.py, shared with the sim script
 runs/<name>_<k>/drone<i>.csv with columns t_s, x, y, z, wall_s. A full four-drone
 sweep is saved as runs/hw_<k>, which compare_runs.py reports as config "hw".
 Anything else (single drone, hover, sim dry run) gets a different name so it
-never gets mixed into the "hw" row.
+never gets mixed into the "hw" row. If a flight is aborted, its drone<i>.csv files are
+moved to a failed/ subfolder, so compare_runs.py skips it.
 
 Run on the HOST, not in the Docker container (the container cannot see the
 Crazyradio USB dongle):
@@ -52,6 +53,7 @@ from cflib.crazyflie.syncLogger import SyncLogger
 from cflib.positioning.position_hl_commander import PositionHlCommander
 
 from lawnmower_path import ARENA, HEIGHT, N_DRONES, VELOCITY, spawn, strip_waypoints
+from run_files import set_aside_logs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # repo root
 
@@ -313,11 +315,19 @@ def main():
                        "pre": PRE, "time": time.strftime("%Y-%m-%d %H:%M:%S")},
                       fh, indent=2, default=str)
         print(f"Logging to {run_dir}")
-        swarm.parallel_safe(fly, args_dict={u: [i, run_dir] for i, u in uris.items()})
+        try:
+            swarm.parallel_safe(fly, args_dict={u: [i, run_dir] for i, u in uris.items()})
+        except Exception:
+            print(f"\nFlight FAILED: logs moved to {set_aside_logs(run_dir)}, not scored.")
+            raise
+        # Read the flag before disconnecting: a link lost after landing is not an abort.
+        aborted = ABORT.is_set()
 
-    summarize(run_dir, drones)
-    if ABORT.is_set():
-        print("\nRun was ABORTED (Ctrl-C, geofence, crash or lost link): do not score it as a sweep.")
+    log_dir = set_aside_logs(run_dir) if aborted else run_dir
+    summarize(log_dir, drones)
+    if aborted:
+        print("\nRun was ABORTED (Ctrl-C, geofence, crash or lost link): its logs are in "
+              "failed/, so it will not be scored.")
         return 1
     return 0
 
