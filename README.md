@@ -32,6 +32,7 @@ commanded positions share the world frame of the spawn positions in `sim/agents.
 | `sim/apply_pose_patch.py` | Patches CrazySim: position noise, latency, dropout and rate, true-position logs, real-time pacing (applied by `launch_headless.sh`) |
 | `sim/apply_motor_patch.py` | Patches CrazySim: motor lag, thrust and mass scales, a pretend draining battery, and a `--ground-effect` crash fix (applied by `launch_headless.sh`) |
 | `flight/lawnmower_path.py` | The sweep geometry (waypoints, height, spawn points), shared by flight and analysis |
+| `flight/run_files.py` | Moves an aborted flight's logs to `failed/` so they are not scored |
 | `flight/fly_lawnmower.py` | Simulated drones each sweep one strip of a 4 m x 4 m arena |
 | `flight/fly_lawnmower_hw.py` | The same sweep on real Crazyflies, with pre-flight checks, a geofence, a low-battery landing and Ctrl-C landing; `--drain` hovers until the battery is low; `--sim` is a dry run |
 | `flight/fly_step_response.py` | Flies one drone through position steps, in the sim (`--sim`) or on hardware |
