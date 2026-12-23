@@ -3,7 +3,7 @@
 Stop any sim you have running (Ctrl-C), then inside the container, from the repo root (`/work`):
 
 ```bash
-bash sim/run_sweep.sh                  # all configs, 3 runs each (17 configs = 51 flights)
+bash sim/run_sweep.sh                  # all configs, 3 runs each (19 configs = 57 flights)
 bash sim/run_sweep.sh physics          # only baseline, noise, downwash, noise_downwash, ground
 bash sim/run_sweep.sh pose             # only the position-measurement configs
 bash sim/run_sweep.sh control          # only the motor lag, thrust and mass configs
